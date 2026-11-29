@@ -8,7 +8,6 @@
 #![deny(clippy::large_stack_frames)]
 
 use core::mem::MaybeUninit;
-use core::ptr::NonNull;
 
 use defmt::{error, info};
 use embassy_executor::Spawner;
@@ -83,7 +82,7 @@ async fn main(_spawner: Spawner) -> ! {
     #[expect(static_mut_refs)]
     unsafe {
         HexBuffer::init(
-            NonNull::new(EPD_BUFFER.as_mut_ptr()).expect("EPD_BUFFER should be allocated"),
+            &mut EPD_BUFFER,
             Size::new(epd7in3e::DISPLAY_WIDTH, epd7in3e::DISPLAY_HEIGHT),
         );
     }
@@ -116,13 +115,15 @@ async fn main(_spawner: Spawner) -> ! {
 
         for (i, color) in color_6.iter().enumerate() {
             let w = epd7in3e::DISPLAY_WIDTH;
-            let h = epd7in3e::DISPLAY_HEIGHT/(color_6.len() as u32);
+            let h = epd7in3e::DISPLAY_HEIGHT / (color_6.len() as u32);
             let y = i as u32 * h;
             let rect = Rectangle::new(Point::new(0, y.cast_signed()), Size::new(w, h));
-            defmt::expect!(buffer.fill_solid(&rect, Rgb888::from(*color)), "Could not draw rectangle");
+            defmt::expect!(
+                buffer.fill_solid(&rect, Rgb888::from(*color)),
+                "Could not draw rectangle"
+            );
         }
     }
-
 
     defmt::debug!("Starting EPD update...");
     #[expect(static_mut_refs)]
@@ -131,7 +132,7 @@ async fn main(_spawner: Spawner) -> ! {
             .await
             .unwrap();
     }
-    let epd_asleep = defmt::expect!(
+    let _epd_asleep = defmt::expect!(
         epd.sleep(&mut spi_device).await,
         "Failed to display text buffer"
     );

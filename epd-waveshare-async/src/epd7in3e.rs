@@ -121,7 +121,14 @@ macro_rules! impl_base_state {
         impl State for $state {}
     };
 }
+/// The display's state is unknown, e.g. on start up, or after something went wrong. The only
+/// valid operation is [Reset::reset].
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StateUnknown();
+impl_base_state!(StateUnknown);
 
+/// The display has been hardware reset, and must be initialised with [Epd7In5V2::init].
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StateUninitialized();
@@ -144,7 +151,7 @@ pub struct StateAsleep<W: StateAwake> {
 impl<W: StateAwake> StateInternal for StateAsleep<W> {}
 impl<W: StateAwake> State for StateAsleep<W> {}
 
-impl<HW> Epd7In3E<HW, StateUninitialized>
+impl<HW> Epd7In3E<HW, StateUnknown>
 where
     HW: BusyHw + DcHw + ResetHw + DelayHw + SpiHw + ErrorHw,
     HW::Error: From<<HW::Busy as embedded_hal::digital::ErrorType>::Error>
@@ -155,19 +162,18 @@ where
     pub fn new(hw: HW) -> Self {
         Epd7In3E {
             hw,
-            state: StateUninitialized(),
+            state: StateUnknown(),
         }
     }
 }
 
-impl<HW, STATE> Epd7In3E<HW, STATE>
+impl<HW, StateUninitialized> Epd7In3E<HW, StateUninitialized>
 where
     HW: BusyHw + DcHw + ResetHw + DelayHw + SpiHw + ErrorHw,
     HW::Error: From<<HW::Busy as embedded_hal::digital::ErrorType>::Error>
         + From<<HW::Dc as embedded_hal::digital::ErrorType>::Error>
         + From<<HW::Reset as embedded_hal::digital::ErrorType>::Error>
         + From<<HW::Spi as embedded_hal_async::spi::ErrorType>::Error>,
-    STATE: StateAwake,
 {
     /// Initialises the display.
     pub async fn init(
@@ -176,7 +182,6 @@ where
         mode: RefreshMode,
     ) -> Result<Epd7In3E<HW, StateReady>, HW::Error> {
         debug!("Initializing display to {}", mode);
-        self = self.reset().await?;
         self.hw.wait_if_busy().await?;
         self.hw.delay().delay_ms(30).await;
 
