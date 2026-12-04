@@ -5,10 +5,10 @@ use core::{
 };
 
 use embedded_graphics::{
+    Pixel,
     pixelcolor::{BinaryColor, Gray2, Rgb888, RgbColor},
     prelude::{Dimensions, DrawTarget, GrayColor, Point, Size},
     primitives::Rectangle,
-    Pixel,
 };
 use heapless::Vec;
 
@@ -78,10 +78,16 @@ impl<const L: usize> BinaryBuffer<L> {
         );
 
         unsafe {
-            (*uninit.as_mut_ptr()).bytes_per_row = dimensions.width as usize / 8;
-            (*uninit.as_mut_ptr()).size = dimensions;
-            (*uninit.as_mut_ptr()).data.fill(0);
+            Self::init_ptr(uninit.as_mut_ptr(), dimensions);
         }
+    }
+
+    /// # Safety
+    /// `ptr` must be valid for writes and properly aligned.
+    unsafe fn init_ptr(ptr: *mut Self, dimensions: Size) {
+        core::ptr::addr_of_mut!((*ptr).bytes_per_row).write(dimensions.width as usize / 8);
+        core::ptr::addr_of_mut!((*ptr).size).write(dimensions);
+        core::ptr::addr_of_mut!((*ptr).data).write_bytes(0, 1);
     }
 
     /// Access the packed buffer data.
@@ -410,10 +416,11 @@ impl<const L: usize> HexBuffer<L> {
             "Size must match given dimensions"
         );
 
+        let ptr = uninit.as_mut_ptr();
         unsafe {
-            (*uninit.as_mut_ptr()).bytes_per_row = dimensions.width as usize / 2;
-            (*uninit.as_mut_ptr()).size = dimensions;
-            (*uninit.as_mut_ptr()).data.fill(0);
+            core::ptr::addr_of_mut!((*ptr).bytes_per_row).write(dimensions.width as usize / 2);
+            core::ptr::addr_of_mut!((*ptr).size).write(dimensions);
+            core::ptr::addr_of_mut!((*ptr).data).write_bytes(0, 1);
         }
     }
 
@@ -514,14 +521,10 @@ impl<const L: usize> Gray2SplitBuffer<L> {
             "Size must match given dimensions"
         );
 
+        let ptr = uninit.as_mut_ptr();
         unsafe {
-            (*uninit.as_mut_ptr()).low.bytes_per_row = dimensions.width as usize / 8;
-            (*uninit.as_mut_ptr()).low.size = dimensions;
-            (*uninit.as_mut_ptr()).low.data.fill(0);
-
-            (*uninit.as_mut_ptr()).high.bytes_per_row = dimensions.width as usize / 8;
-            (*uninit.as_mut_ptr()).high.size = dimensions;
-            (*uninit.as_mut_ptr()).high.data.fill(0);
+            BinaryBuffer::init_ptr(core::ptr::addr_of_mut!((*ptr).low), dimensions);
+            BinaryBuffer::init_ptr(core::ptr::addr_of_mut!((*ptr).high), dimensions);
         }
     }
 }
@@ -1416,5 +1419,55 @@ mod tests {
         // The old top right is (3, 1), which becomes (1, 0).
         assert_eq!(rotated.top_left, Point::new(1, 0));
         assert_eq!(rotated.size, Size::new(2, 3));
+    }
+
+    #[test]
+    fn test_binary_buffer_init() {
+        const SIZE: Size = Size::new(16, 4);
+        const BUFFER_LENGTH: usize = binary_buffer_length(SIZE);
+        let mut uninit = MaybeUninit::<BinaryBuffer<BUFFER_LENGTH>>::uninit();
+        BinaryBuffer::init(&mut uninit, SIZE);
+        let mut buffer = unsafe { uninit.assume_init() };
+
+        assert_eq!(buffer.bounding_box(), Rectangle::new(Point::zero(), SIZE));
+        assert_eq!(buffer.data(), &[0u8; BUFFER_LENGTH]);
+        buffer
+            .draw_iter([Pixel(Point::new(0, 0), BinaryColor::On)])
+            .unwrap();
+        assert_eq!(buffer.data()[0], 0b1000_0000);
+    }
+
+    #[test]
+    fn test_hex_buffer_init() {
+        const SIZE: Size = Size::new(4, 2);
+        const BUFFER_LENGTH: usize = hex_buffer_length(SIZE);
+        let mut uninit = MaybeUninit::<HexBuffer<BUFFER_LENGTH>>::uninit();
+        HexBuffer::init(&mut uninit, SIZE);
+        let mut buffer = unsafe { uninit.assume_init() };
+
+        assert_eq!(buffer.bounding_box(), Rectangle::new(Point::zero(), SIZE));
+        assert_eq!(buffer.data(), &[0u8; BUFFER_LENGTH]);
+        buffer
+            .draw_iter([Pixel(Point::new(0, 0), Rgb888::from(HexColor::White))])
+            .unwrap();
+        assert_eq!(buffer.data()[0], 0x10);
+    }
+
+    #[test]
+    fn test_gray2_split_buffer_init() {
+        const SIZE: Size = Size::new(16, 4);
+        const BUFFER_LENGTH: usize = gray2_split_buffer_length(SIZE);
+        let mut uninit = MaybeUninit::<Gray2SplitBuffer<BUFFER_LENGTH>>::uninit();
+        Gray2SplitBuffer::init(&mut uninit, SIZE);
+        let mut buffer = unsafe { uninit.assume_init() };
+
+        assert_eq!(buffer.bounding_box(), Rectangle::new(Point::zero(), SIZE));
+        assert_eq!(buffer.data()[0], &[0u8; BUFFER_LENGTH]);
+        assert_eq!(buffer.data()[1], &[0u8; BUFFER_LENGTH]);
+        buffer
+            .draw_iter([Pixel(Point::new(0, 0), Gray2::new(0b11))])
+            .unwrap();
+        assert_eq!(buffer.low.data()[0], 0b1000_0000);
+        assert_eq!(buffer.high.data()[0], 0b1000_0000);
     }
 }

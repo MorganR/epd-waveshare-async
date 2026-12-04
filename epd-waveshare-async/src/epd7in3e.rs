@@ -7,10 +7,10 @@ use embedded_hal::{
 use embedded_hal_async::delay::DelayNs;
 
 use crate::{
-    buffer::{hex_buffer_length, BufferView, HexBuffer},
+    Clear, DisplaySimple, Displayable, Reset, Sleep,
+    buffer::{BufferView, HexBuffer, hex_buffer_length},
     hw::{BusyHw, BusyWait, CommandDataSend, DcHw, DelayHw, ErrorHw, ResetHw, SpiHw},
     log::debug,
-    Clear, DisplaySimple, Displayable, Reset, Sleep,
 };
 
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -128,7 +128,7 @@ macro_rules! impl_base_state {
 pub struct StateUnknown();
 impl_base_state!(StateUnknown);
 
-/// The display has been hardware reset, and must be initialised with [Epd7In5V2::init].
+/// The display has been hardware reset, and must be initialised with [Epd7In3E::init].
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StateUninitialized();
@@ -167,7 +167,7 @@ where
     }
 }
 
-impl<HW, StateUninitialized> Epd7In3E<HW, StateUninitialized>
+impl<HW> Epd7In3E<HW, StateUninitialized>
 where
     HW: BusyHw + DcHw + ResetHw + DelayHw + SpiHw + ErrorHw,
     HW::Error: From<<HW::Busy as embedded_hal::digital::ErrorType>::Error>
@@ -292,31 +292,18 @@ where
     Ok(())
 }
 
-impl<HW, STATE: StateAwake> Reset<HW::Error> for Epd7In3E<HW, STATE>
+impl<HW, STATE: State> Reset<HW::Error> for Epd7In3E<HW, STATE>
 where
     HW: ResetHw + DelayHw + ErrorHw,
     HW::Error: From<<HW::Reset as embedded_hal::digital::ErrorType>::Error>,
 {
-    type DisplayOut = Epd7In3E<HW, STATE>;
+    type DisplayOut = Epd7In3E<HW, StateUninitialized>;
 
     async fn reset(mut self) -> Result<Self::DisplayOut, HW::Error> {
         reset_impl(&mut self.hw).await?;
-        Ok(self)
-    }
-}
-
-impl<HW, W: StateAwake> Reset<HW::Error> for Epd7In3E<HW, StateAsleep<W>>
-where
-    HW: ResetHw + DelayHw + ErrorHw,
-    HW::Error: From<<HW::Reset as embedded_hal::digital::ErrorType>::Error>,
-{
-    type DisplayOut = Epd7In3E<HW, W>;
-
-    async fn reset(self) -> Result<Self::DisplayOut, HW::Error> {
-        // will do reset inside init()
         Ok(Epd7In3E {
             hw: self.hw,
-            state: self.state.wake_state,
+            state: StateUninitialized(),
         })
     }
 }

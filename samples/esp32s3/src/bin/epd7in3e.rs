@@ -19,7 +19,7 @@ use embedded_graphics::primitives::Rectangle;
 use embedded_hal_bus::spi::ExclusiveDevice;
 use epd_waveshare_async::buffer::{HexBuffer, HexColor};
 use epd_waveshare_async::epd7in3e::{self, Epd7In3E, Epd7In3EBuffer, RefreshMode};
-use epd_waveshare_async::{DisplaySimple, Sleep};
+use epd_waveshare_async::{DisplaySimple, Reset, Sleep};
 use esp_hal::clock::CpuClock;
 use esp_hal::gpio::{Level, Output, OutputConfig};
 use esp_hal::spi::master::{Config, Spi};
@@ -88,12 +88,14 @@ async fn main(_spawner: Spawner) -> ! {
     }
 
     // Setup EPD
-    let epd_uninit = Epd7In3E::new(DisplayHw::<EpdSpi>::new::<GPIO10, GPIO38, GPIO4>(
+    let epd_unknown = Epd7In3E::new(DisplayHw::<EpdSpi>::new::<GPIO10, GPIO38, GPIO4>(
         r_epd.dc,
         r_epd.rst,
         r_epd.busy,
         epd7in3e::DEFAULT_BUSY_WHEN,
     ));
+
+    let epd_uninit = epd_unknown.reset().await.unwrap();
 
     let mut epd = epd_uninit
         .init(&mut spi_device, RefreshMode::Full)
