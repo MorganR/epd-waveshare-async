@@ -1,13 +1,14 @@
 use core::{
     cmp::{max, min},
     convert::Infallible,
+    mem::MaybeUninit,
 };
 
 use embedded_graphics::{
-    pixelcolor::{BinaryColor, Gray2},
+    Pixel,
+    pixelcolor::{BinaryColor, Gray2, Rgb888, RgbColor},
     prelude::{Dimensions, DrawTarget, GrayColor, Point, Size},
     primitives::Rectangle,
-    Pixel,
 };
 use heapless::Vec;
 
@@ -63,6 +64,30 @@ impl<const L: usize> BinaryBuffer<L> {
             size: dimensions,
             data: [0; L],
         }
+    }
+
+    /// In-place initializes the fields of a BinaryBuffer object that has been allocated but not initialized.
+    pub fn init(uninit: &mut MaybeUninit<Self>, dimensions: Size) {
+        assert!(
+            dimensions.width % 8 == 0,
+            "Width must be a multiple of 8 for binary packing."
+        );
+        assert!(
+            binary_buffer_length(dimensions) == L,
+            "Size must match given dimensions"
+        );
+
+        unsafe {
+            Self::init_ptr(uninit.as_mut_ptr(), dimensions);
+        }
+    }
+
+    /// # Safety
+    /// `ptr` must be valid for writes and properly aligned.
+    unsafe fn init_ptr(ptr: *mut Self, dimensions: Size) {
+        core::ptr::addr_of_mut!((*ptr).bytes_per_row).write(dimensions.width as usize / 8);
+        core::ptr::addr_of_mut!((*ptr).size).write(dimensions);
+        core::ptr::addr_of_mut!((*ptr).data).write_bytes(0, 1);
     }
 
     /// Access the packed buffer data.
@@ -197,7 +222,7 @@ impl<const L: usize> DrawTarget for BinaryBuffer<L> {
         let x_start = drawable_area.top_left.x;
         let x_end = drawable_area.top_left.x + drawable_area.size.width as i32;
 
-        let x_full_bytes_start = min(x_start + x_start % 8, x_end);
+        let x_full_bytes_start = min((x_start + 7) & !7, x_end);
         let x_full_bytes_end = max(x_end - (x_end % 8), x_start);
         let num_full_bytes_per_row = (x_full_bytes_end - x_full_bytes_start) / 8;
 
@@ -261,6 +286,199 @@ impl<const L: usize> DrawTarget for BinaryBuffer<L> {
     }
 }
 
+/// For the 6 Color Displays
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum HexColor {
+    /// Black Color
+    Black = 0x00,
+    /// White Color
+    #[default]
+    White = 0x01,
+    /// Yellow Color
+    Yellow = 0x02,
+    /// Red Color
+    Red = 0x03,
+    /// Blue Color
+    Blue = 0x05,
+    /// Green Color
+    Green = 0x06,
+}
+
+impl HexColor {
+    pub fn bits(self) -> u8 {
+        self as u8
+    }
+
+    /// Converts to limited range of RGB values.
+    pub fn rgb(self) -> (u8, u8, u8) {
+        match self {
+            HexColor::White => (0xff, 0xff, 0xff),
+            HexColor::Black => (0x00, 0x00, 0x00),
+            HexColor::Green => (0x00, 0xff, 0x00),
+            HexColor::Blue => (0x00, 0x00, 0xff),
+            HexColor::Red => (0xff, 0x00, 0x00),
+            HexColor::Yellow => (0xff, 0xff, 0x00),
+        }
+    }
+}
+
+impl From<Rgb888> for HexColor {
+    fn from(p: Rgb888) -> HexColor {
+        let colors = [
+            HexColor::Black,
+            HexColor::White,
+            HexColor::Yellow,
+            HexColor::Red,
+            HexColor::Blue,
+            HexColor::Green,
+        ];
+        // if the user has already mapped to the right color space, it will just be in the list
+        if let Some(found) = colors.iter().find(|c| c.rgb() == (p.r(), p.g(), p.b())) {
+            return *found;
+        }
+
+        // This is not ideal but just pick the nearest color
+        *colors
+            .iter()
+            .map(|c| (c, c.rgb()))
+            .map(|(c, (r, g, b))| {
+                let dist = (i32::from(r) - i32::from(p.r())).pow(2)
+                    + (i32::from(g) - i32::from(p.g())).pow(2)
+                    + (i32::from(b) - i32::from(p.b())).pow(2);
+                (c, dist)
+            })
+            .min_by_key(|(_c, dist)| *dist)
+            .map(|(c, _)| c)
+            .unwrap_or(&HexColor::White)
+    }
+}
+
+impl From<HexColor> for Rgb888 {
+    fn from(value: HexColor) -> Self {
+        let rgb = value.rgb();
+        Rgb888::new(rgb.0, rgb.1, rgb.2)
+    }
+}
+
+/// A compact buffer for storing 6-coloured display data.
+///
+/// This buffer packs the data such that each byte represents 2 pixels.
+#[derive(Clone)]
+pub struct HexBuffer<const L: usize> {
+    size: Size,
+    bytes_per_row: usize,
+    // Data rounds the length of each row up to the next whole byte.
+    data: [u8; L],
+}
+
+/// Computes the correct size for the binary buffer based on the given dimensions.
+pub const fn hex_buffer_length(size: Size) -> usize {
+    (size.width as usize / 2) * size.height as usize
+}
+
+impl<const L: usize> HexBuffer<L> {
+    /// Creates a new [HexBuffer] with all pixels set to `HexColor::Black`.
+    ///
+    /// The dimensions must match the buffer length `L`, and the width must be a multiple of 2.
+    ///
+    /// ```
+    /// use embedded_graphics::prelude::Size;
+    /// use epd_waveshare_async::buffer::{hex_buffer_length, HexBuffer};
+    ///
+    /// const DIMENSIONS: Size = Size::new(8, 8);
+    /// let buffer = HexBuffer::<{hex_buffer_length(DIMENSIONS)}>::new(DIMENSIONS);
+    /// ```
+    pub const fn new(dimensions: Size) -> Self {
+        assert!(
+            dimensions.width % 2 == 0,
+            "Width must be a multiple of 2 for binary packing."
+        );
+        assert!(
+            hex_buffer_length(dimensions) == L,
+            "Size must match given dimensions"
+        );
+
+        Self {
+            bytes_per_row: dimensions.width as usize / 2,
+            size: dimensions,
+            data: [0; L],
+        }
+    }
+
+    /// In-place initializes the fields of a HexBuffer object that has been allocated but not initialized.
+    pub fn init(uninit: &mut MaybeUninit<Self>, dimensions: Size) {
+        assert!(
+            dimensions.width % 2 == 0,
+            "Width must be a multiple of 2 for binary packing."
+        );
+        assert!(
+            hex_buffer_length(dimensions) == L,
+            "Size must match given dimensions"
+        );
+
+        let ptr = uninit.as_mut_ptr();
+        unsafe {
+            core::ptr::addr_of_mut!((*ptr).bytes_per_row).write(dimensions.width as usize / 2);
+            core::ptr::addr_of_mut!((*ptr).size).write(dimensions);
+            core::ptr::addr_of_mut!((*ptr).data).write_bytes(0, 1);
+        }
+    }
+
+    /// Access the packed buffer data.
+    pub fn data(&self) -> &[u8] {
+        &self.data
+    }
+}
+
+impl<const L: usize> BufferView<4, 1> for HexBuffer<L> {
+    fn window(&self) -> Rectangle {
+        Rectangle::new(Point::zero(), self.size)
+    }
+
+    fn data(&self) -> [&[u8]; 1] {
+        [self.data()]
+    }
+}
+
+impl<const L: usize> Dimensions for HexBuffer<L> {
+    fn bounding_box(&self) -> Rectangle {
+        Rectangle::new(Point::zero(), self.size)
+    }
+}
+
+impl<const L: usize> DrawTarget for HexBuffer<L> {
+    type Color = Rgb888;
+
+    type Error = Infallible;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Pixel<Self::Color>>,
+    {
+        // Benchmarking: 60ms for checker pattern in epd2in9 sample program.
+        for Pixel(point, color) in pixels.into_iter() {
+            if point.x < 0
+                || point.x >= self.size.width as i32
+                || point.y < 0
+                || point.y >= self.size.height as i32
+            {
+                continue; // Skip out-of-bounds pixels
+            }
+
+            let byte_index = (point.x as usize) / 2 + (point.y as usize * self.bytes_per_row);
+
+            // copy-pasted from epd-waveshare
+            let pos = point.x;
+            let mask = !(0xF0 >> ((pos % 2) * 4));
+            let bits = HexColor::from(color).bits() as u16;
+            let bits = if pos % 2 == 1 { bits } else { bits << 4 };
+
+            self.data[byte_index] = self.data[byte_index] & mask | bits as u8;
+        }
+        Ok(())
+    }
+}
+
 /// A buffer supporting 2-bit grayscale colours. This buffer splits the 2 bits into two separate single-bit framebuffers.
 #[derive(Clone)]
 pub struct Gray2SplitBuffer<const L: usize> {
@@ -289,6 +507,24 @@ impl<const L: usize> Gray2SplitBuffer<L> {
         Self {
             low: BinaryBuffer::new(dimensions),
             high: BinaryBuffer::new(dimensions),
+        }
+    }
+
+    /// In-place initializes the fields of a Gray2SplitBuffer object that has been allocated but not initialized.
+    pub fn init(uninit: &mut MaybeUninit<Self>, dimensions: Size) {
+        assert!(
+            dimensions.width % 8 == 0,
+            "Width must be a multiple of 8 for binary packing."
+        );
+        assert!(
+            binary_buffer_length(dimensions) == L,
+            "Size must match given dimensions"
+        );
+
+        let ptr = uninit.as_mut_ptr();
+        unsafe {
+            BinaryBuffer::init_ptr(core::ptr::addr_of_mut!((*ptr).low), dimensions);
+            BinaryBuffer::init_ptr(core::ptr::addr_of_mut!((*ptr).high), dimensions);
         }
     }
 }
@@ -694,6 +930,38 @@ mod tests {
             0b00000000, 0b00000000, 0b00001111,
         ];
         assert_eq!(buffer.data(), &expected);
+    }
+
+    #[test]
+    fn test_binary_buffer_fill_solid_matches_draw_iter() {
+        // Tries a lot of start and width combinations (aligned and unaligned, including out of
+        // bounds) and checks that fill_solid produces the same result as setting each
+        // pixel individually with draw_iter.
+        const SIZE: Size = Size::new(24, 4);
+        const BUFFER_LENGTH: usize = binary_buffer_length(SIZE);
+        const MAX_PIXELS: usize = 2 * 32;
+
+        for color in [BinaryColor::On, BinaryColor::Off] {
+            for x_start in -4..28 {
+                for width in 0u32..=32 {
+                    let area = Rectangle::new(Point::new(x_start, 1), Size::new(width, 2));
+
+                    let mut fast = BinaryBuffer::<{ BUFFER_LENGTH }>::new(SIZE);
+                    fast.fill_solid(&area, color).unwrap();
+
+                    let mut reference = BinaryBuffer::<{ BUFFER_LENGTH }>::new(SIZE);
+                    let mut pixels: Vec<Pixel<BinaryColor>, MAX_PIXELS> = Vec::new();
+                    for y in 1..3 {
+                        for x in x_start..x_start + width as i32 {
+                            pixels.push(Pixel(Point::new(x, y), color)).unwrap();
+                        }
+                    }
+                    reference.draw_iter(pixels).unwrap();
+
+                    assert_eq!(fast.data, reference.data);
+                }
+            }
+        }
     }
 
     #[test]
@@ -1151,5 +1419,55 @@ mod tests {
         // The old top right is (3, 1), which becomes (1, 0).
         assert_eq!(rotated.top_left, Point::new(1, 0));
         assert_eq!(rotated.size, Size::new(2, 3));
+    }
+
+    #[test]
+    fn test_binary_buffer_init() {
+        const SIZE: Size = Size::new(16, 4);
+        const BUFFER_LENGTH: usize = binary_buffer_length(SIZE);
+        let mut uninit = MaybeUninit::<BinaryBuffer<BUFFER_LENGTH>>::uninit();
+        BinaryBuffer::init(&mut uninit, SIZE);
+        let mut buffer = unsafe { uninit.assume_init() };
+
+        assert_eq!(buffer.bounding_box(), Rectangle::new(Point::zero(), SIZE));
+        assert_eq!(buffer.data(), &[0u8; BUFFER_LENGTH]);
+        buffer
+            .draw_iter([Pixel(Point::new(0, 0), BinaryColor::On)])
+            .unwrap();
+        assert_eq!(buffer.data()[0], 0b1000_0000);
+    }
+
+    #[test]
+    fn test_hex_buffer_init() {
+        const SIZE: Size = Size::new(4, 2);
+        const BUFFER_LENGTH: usize = hex_buffer_length(SIZE);
+        let mut uninit = MaybeUninit::<HexBuffer<BUFFER_LENGTH>>::uninit();
+        HexBuffer::init(&mut uninit, SIZE);
+        let mut buffer = unsafe { uninit.assume_init() };
+
+        assert_eq!(buffer.bounding_box(), Rectangle::new(Point::zero(), SIZE));
+        assert_eq!(buffer.data(), &[0u8; BUFFER_LENGTH]);
+        buffer
+            .draw_iter([Pixel(Point::new(0, 0), Rgb888::from(HexColor::White))])
+            .unwrap();
+        assert_eq!(buffer.data()[0], 0x10);
+    }
+
+    #[test]
+    fn test_gray2_split_buffer_init() {
+        const SIZE: Size = Size::new(16, 4);
+        const BUFFER_LENGTH: usize = gray2_split_buffer_length(SIZE);
+        let mut uninit = MaybeUninit::<Gray2SplitBuffer<BUFFER_LENGTH>>::uninit();
+        Gray2SplitBuffer::init(&mut uninit, SIZE);
+        let mut buffer = unsafe { uninit.assume_init() };
+
+        assert_eq!(buffer.bounding_box(), Rectangle::new(Point::zero(), SIZE));
+        assert_eq!(buffer.data()[0], &[0u8; BUFFER_LENGTH]);
+        assert_eq!(buffer.data()[1], &[0u8; BUFFER_LENGTH]);
+        buffer
+            .draw_iter([Pixel(Point::new(0, 0), Gray2::new(0b11))])
+            .unwrap();
+        assert_eq!(buffer.low.data()[0], 0b1000_0000);
+        assert_eq!(buffer.high.data()[0], 0b1000_0000);
     }
 }

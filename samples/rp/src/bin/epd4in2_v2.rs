@@ -6,21 +6,21 @@
 use defmt::{expect, info};
 use embassy_embedded_hal::shared_bus::asynch::spi::SpiDevice;
 use embassy_executor::Spawner;
+use embassy_rp::Peri;
 use embassy_rp::gpio::{Level, Output};
 use embassy_rp::peripherals;
 use embassy_rp::spi::{self, Spi};
-use embassy_rp::Peri;
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::mutex::Mutex;
 use embassy_time::Timer;
-use embedded_graphics::mono_font::ascii::FONT_6X10;
 use embedded_graphics::mono_font::MonoTextStyle;
+use embedded_graphics::mono_font::ascii::FONT_6X10;
 use embedded_graphics::pixelcolor::{BinaryColor, Gray2};
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::{Alignment, Baseline, Text, TextStyle};
 use epd_waveshare_async::epd4in2_v2::{self, Epd4In2V2, RefreshMode};
-use epd_waveshare_async::{DisplayPartial, DisplaySimple, Displayable, Sleep, Wake};
+use epd_waveshare_async::{DisplayPartial, DisplaySimple, Displayable, Reset, Sleep, Wake};
 use rp_samples::*;
 use {defmt_rtt as _, panic_probe as _};
 
@@ -80,6 +80,9 @@ async fn main(_spawner: Spawner) {
         resources.epd_hw.busy,
         epd4in2_v2::DEFAULT_BUSY_WHEN,
     ));
+
+    info!("Resetting EPD");
+    let epd = expect!(epd.reset().await, "Failed to reset EPD");
 
     info!("Initializing EPD");
     let mut epd = expect!(

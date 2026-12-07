@@ -10,12 +10,12 @@ use embedded_hal::{
 use embedded_hal_async::delay::DelayNs;
 
 use crate::{
+    DisplayPartial, DisplaySimple, Displayable, Reset, Sleep, Wake,
     buffer::{
-        binary_buffer_length, split_low_and_high, BinaryBuffer, BufferView, Gray2SplitBuffer,
+        BinaryBuffer, BufferView, Gray2SplitBuffer, binary_buffer_length, split_low_and_high,
     },
     hw::{BusyHw, CommandDataSend, DcHw, DelayHw, ErrorHw, ResetHw, SpiHw},
     log::{debug, debug_assert},
-    DisplayPartial, DisplaySimple, Displayable, Reset, Sleep, Wake,
 };
 
 const LUT_GRAY2: [u8; 233] = [
@@ -266,7 +266,6 @@ pub const fn new_gray2_buffer() -> Epd4In2Gray2Buffer {
 pub struct Epd4In2V2<HW, STATE> {
     hw: HW,
     state: STATE,
-    border_waveform: BorderWaveform,
 }
 
 trait StateInternal {}
@@ -281,6 +280,14 @@ macro_rules! impl_base_state {
     };
 }
 
+/// The display's state is unknown, e.g. on start up, or after something went wrong. The only
+/// valid operation is [Reset::reset].
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StateUnknown();
+impl_base_state!(StateUnknown);
+
+/// The display has been hardware reset, and must be initialised with [Epd4In2V2::init].
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StateUninitialized();
@@ -291,6 +298,7 @@ impl StateAwake for StateUninitialized {}
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StateReady {
     mode: RefreshMode,
+    border_waveform: BorderWaveform,
 }
 impl_base_state!(StateReady);
 impl StateAwake for StateReady {}
@@ -303,7 +311,7 @@ pub struct StateAsleep<W: StateAwake> {
 impl<W: StateAwake> StateInternal for StateAsleep<W> {}
 impl<W: StateAwake> State for StateAsleep<W> {}
 
-impl<HW> Epd4In2V2<HW, StateUninitialized>
+impl<HW> Epd4In2V2<HW, StateUnknown>
 where
     HW: BusyHw + DcHw + ResetHw + DelayHw + SpiHw + ErrorHw,
     HW::Error: From<<HW::Busy as embedded_hal::digital::ErrorType>::Error>
@@ -311,37 +319,47 @@ where
         + From<<HW::Reset as embedded_hal::digital::ErrorType>::Error>
         + From<<HW::Spi as embedded_hal_async::spi::ErrorType>::Error>,
 {
+    /// Creates a new display in an unknown state. Call [Reset::reset] followed by
+    /// [Epd4In2V2::init] to prepare it for use.
     pub fn new(hw: HW) -> Self {
         Epd4In2V2 {
             hw,
-            state: StateUninitialized(),
-            border_waveform: BorderWaveform::Default,
+            state: StateUnknown(),
         }
     }
 }
 
-impl<HW, STATE> Epd4In2V2<HW, STATE>
+impl<HW> Epd4In2V2<HW, StateUninitialized>
 where
-    HW: BusyHw + DcHw + ResetHw + DelayHw + SpiHw + ErrorHw,
+    HW: BusyHw + DcHw + SpiHw + ErrorHw,
     HW::Error: From<<HW::Busy as embedded_hal::digital::ErrorType>::Error>
         + From<<HW::Dc as embedded_hal::digital::ErrorType>::Error>
-        + From<<HW::Reset as embedded_hal::digital::ErrorType>::Error>
         + From<<HW::Spi as embedded_hal_async::spi::ErrorType>::Error>,
-    STATE: StateAwake,
 {
-    /// Initialises the display.
+    /// Initialises the display after a [Reset::reset].
     pub async fn init(
-        mut self,
+        self,
         spi: &mut HW::Spi,
         mode: RefreshMode,
     ) -> Result<Epd4In2V2<HW, StateReady>, HW::Error> {
+        self.init_with_border(spi, mode, BorderWaveform::Default)
+            .await
+    }
+
+    async fn init_with_border(
+        self,
+        spi: &mut HW::Spi,
+        mode: RefreshMode,
+        border_waveform: BorderWaveform,
+    ) -> Result<Epd4In2V2<HW, StateReady>, HW::Error> {
         debug!("Initializing display to {}", mode);
-        self = self.reset().await?;
 
         let mut epd = Epd4In2V2 {
             hw: self.hw,
-            state: StateReady { mode },
-            border_waveform: self.border_waveform,
+            state: StateReady {
+                mode,
+                border_waveform,
+            },
         };
 
         epd.set_refresh_mode_impl(spi, mode).await?;
@@ -395,7 +413,7 @@ where
         spi: &mut HW::Spi,
         mode: RefreshMode,
     ) -> Result<(), HW::Error> {
-        let border = self.border_waveform.value_for(mode);
+        let border = self.state.border_waveform.value_for(mode);
         match mode {
             RefreshMode::Full => {
                 self.send(spi, Command::SwReset, &[]).await?;
@@ -458,7 +476,7 @@ where
         spi: &mut HW::Spi,
         border_waveform: BorderWaveform,
     ) -> Result<(), HW::Error> {
-        self.border_waveform = border_waveform;
+        self.state.border_waveform = border_waveform;
         let border = border_waveform.value_for(self.state.mode);
         self.send(spi, Command::SetBorderWaveform, border).await
     }
@@ -548,32 +566,18 @@ where
     Ok(())
 }
 
-impl<HW, STATE: StateAwake> Reset<HW::Error> for Epd4In2V2<HW, STATE>
+impl<HW, STATE: State> Reset<HW::Error> for Epd4In2V2<HW, STATE>
 where
     HW: ResetHw + DelayHw + ErrorHw,
     HW::Error: From<<HW::Reset as embedded_hal::digital::ErrorType>::Error>,
 {
-    type DisplayOut = Epd4In2V2<HW, STATE>;
-
-    async fn reset(mut self) -> Result<Self::DisplayOut, HW::Error> {
-        reset_impl(&mut self.hw).await?;
-        Ok(self)
-    }
-}
-
-impl<HW, W: StateAwake> Reset<HW::Error> for Epd4In2V2<HW, StateAsleep<W>>
-where
-    HW: ResetHw + DelayHw + ErrorHw,
-    HW::Error: From<<HW::Reset as embedded_hal::digital::ErrorType>::Error>,
-{
-    type DisplayOut = Epd4In2V2<HW, W>;
+    type DisplayOut = Epd4In2V2<HW, StateUninitialized>;
 
     async fn reset(mut self) -> Result<Self::DisplayOut, HW::Error> {
         reset_impl(&mut self.hw).await?;
         Ok(Epd4In2V2 {
             hw: self.hw,
-            state: self.state.wake_state,
-            border_waveform: self.border_waveform,
+            state: StateUninitialized(),
         })
     }
 }
@@ -595,7 +599,6 @@ where
             state: StateAsleep {
                 wake_state: self.state,
             },
-            border_waveform: self.border_waveform,
         })
     }
 }
@@ -628,11 +631,15 @@ where
     type DisplayOut = Epd4In2V2<HW, StateReady>;
     async fn wake(self, spi: &mut HW::Spi) -> Result<Self::DisplayOut, HW::Error> {
         debug!("Waking EPD");
-        let mode = self.state.wake_state.mode;
-        let mut epd = self.reset().await?;
-        // Deep sleep clears the display's configuration registers, so they must be resent.
-        epd.set_refresh_mode_impl(spi, mode).await?;
-        Ok(epd)
+        let StateReady {
+            mode,
+            border_waveform,
+        } = self.state.wake_state;
+        // Waking requires a hardware reset, which clears the display's configuration.
+        self.reset()
+            .await?
+            .init_with_border(spi, mode, border_waveform)
+            .await
     }
 }
 

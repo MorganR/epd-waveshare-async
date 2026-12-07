@@ -41,6 +41,7 @@ pub mod buffer;
 pub mod epd2in9;
 pub mod epd2in9_v2;
 pub mod epd4in2_v2;
+pub mod epd7in3e;
 pub mod epd7in5_v2;
 /// This module provides hardware abstraction traits that can be used by display drivers.
 /// You should implement all the traits on a single struct, so that you can pass this one
@@ -165,6 +166,10 @@ pub trait Reset<ERROR> {
     type DisplayOut;
 
     /// Hardware resets the display.
+    ///
+    /// This can be called from any state, and always leaves the display uninitialised, as a
+    /// hardware reset clears the display's configuration. The contents of the display's RAM
+    /// should also be considered undefined after a reset.
     async fn reset(self) -> Result<Self::DisplayOut, ERROR>;
 }
 
