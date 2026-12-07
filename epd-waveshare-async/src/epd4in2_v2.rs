@@ -55,10 +55,11 @@ pub enum RefreshMode {
     ///
     /// This is the fastest update. It diffs the current framebuffer (written to the low RAM) against
     /// the base framebuffer (written to the high RAM), and only drives the pixels where they differ.
-    /// The base framebuffer must therefore hold the image that is currently on screen, or pixels that
-    /// are unchanged between the two framebuffers will keep their previous on-screen state. Write the
-    /// base with [DisplayPartial::write_base_framebuffer] using the last displayed image after each
-    /// partial update (or use a full/fast refresh to display a whole new image).
+    /// On each partial update, the display automatically swaps the low and high RAM banks so that
+    /// the newly displayed framebuffer becomes the diff base for the next partial update.
+    ///
+    /// [DisplayPartial::write_base_framebuffer] therefore only needs to be called before the first
+    /// partial update (or after a reset/wake, which resets the internal bank pointer).
     Partial,
     /// A refresh mode that supports 2-bit grayscale. Note that Waveshare calls this "Gray4", but
     /// we use `Gray2` to align with the embedded-graphics color [embedded_graphics::pixelcolor::Gray2].
@@ -100,9 +101,13 @@ pub enum BorderWaveform {
     /// Uses the reference value for the current refresh mode (`0x05` for full/fast, `0x80` for
     /// partial, `0x03` for Gray2).
     Default,
-    /// Fixes the border at a plain black level (`0x50`).
+    /// Sets the border to black (`0x04` using `LUT0` in full/fast mode, or fixed `VSH1` level
+    /// `0x50` in partial/Gray2 mode). In [RefreshMode::Partial], this is automatically reset to
+    /// [BorderWaveform::Default] after the next display update.
     Black,
-    /// Fixes the border at a plain white level (`0x60`).
+    /// Sets the border to white (`0x05` using `LUT1` in full/fast mode, or fixed `VSL` level
+    /// `0x60` in partial/Gray2 mode). In [RefreshMode::Partial], this is automatically reset to
+    /// [BorderWaveform::Default] after the next display update.
     White,
 }
 
@@ -111,6 +116,8 @@ impl BorderWaveform {
     fn value_for(&self, mode: RefreshMode) -> &'static [u8] {
         match (self, mode) {
             (BorderWaveform::Default, _) => mode.border_waveform(),
+            (BorderWaveform::Black, RefreshMode::Full | RefreshMode::Fast) => &[0x04],
+            (BorderWaveform::White, RefreshMode::Full | RefreshMode::Fast) => &[0x05],
             (BorderWaveform::Black, _) => &[0x50],
             (BorderWaveform::White, _) => &[0x60],
         }
@@ -160,8 +167,9 @@ pub enum Command {
     /// Activates the display update sequence. This must be set beforehand using [Command::DisplayUpdateControl2].
     /// This operation must not be interrupted.
     MasterActivation = 0x20,
-    /// Sets the display update sequence to use with [Command::MasterActivation]. The value is
-    /// `[0x40, 0x00]` for full and fast refreshes, and `[0x00, 0x00]` for partial and Gray2 refreshes.
+    /// Configures RAM bypass and inversion options. `[0x40, 0x00]` bypasses [Command::WriteHighRam]
+    /// as `0` for full and fast refreshes, while `[0x00, 0x00]` uses both RAMs normally for partial
+    /// diffing and Gray2 refreshes.
     DisplayUpdateControl1 = 0x21,
     /// Configures the display update sequence for use with [Command::MasterActivation].
     DisplayUpdateControl2 = 0x22,
@@ -469,8 +477,11 @@ where
     }
 
     /// Changes the border waveform override and applies it to the display. The new border is used
-    /// for the next display update, and on any subsequent mode changes. Set to
-    /// [BorderWaveform::Default] to revert to the refresh mode's reference value.
+    /// for the next display update, and on any subsequent mode changes. When in
+    /// [RefreshMode::Partial], the border waveform is automatically reset to
+    /// [BorderWaveform::Default] (`0x80` = VCOM) after the next display update to preserve the
+    /// border colour without holding a fixed DC level. Set to [BorderWaveform::Default] manually to
+    /// revert to the refresh mode's reference value in other modes.
     pub async fn set_border_waveform(
         &mut self,
         spi: &mut HW::Spi,
@@ -659,6 +670,10 @@ where
             .await?;
 
         self.send(spi, Command::MasterActivation, &[]).await?;
+        if mode == RefreshMode::Partial && self.state.border_waveform != BorderWaveform::Default {
+            self.set_border_waveform(spi, BorderWaveform::Default)
+                .await?;
+        }
         Ok(())
     }
 }
@@ -688,11 +703,7 @@ where
         let buffer_bounds = buf.window();
         self.set_window(spi, buffer_bounds).await?;
         self.set_cursor(spi, buffer_bounds.top_left).await?;
-        self.send(spi, Command::WriteLowRam, buf.data()[0]).await?;
-        if self.state.mode != RefreshMode::Partial {
-            self.send(spi, Command::WriteHighRam, buf.data()[0]).await?;
-        }
-        Ok(())
+        self.send(spi, Command::WriteLowRam, buf.data()[0]).await
     }
 }
 
@@ -722,6 +733,7 @@ where
         self.set_window(spi, buffer_bounds).await?;
         self.set_cursor(spi, buffer_bounds.top_left).await?;
         self.send(spi, Command::WriteLowRam, buf.data()[0]).await?;
+        self.set_cursor(spi, buffer_bounds.top_left).await?;
         self.send(spi, Command::WriteHighRam, buf.data()[1]).await
     }
 }

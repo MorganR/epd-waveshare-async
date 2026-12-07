@@ -20,7 +20,7 @@ use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::{Alignment, Baseline, Text, TextStyle};
 use epd_waveshare_async::epd4in2_v2::{self, Epd4In2V2, RefreshMode};
-use epd_waveshare_async::{DisplayPartial, DisplaySimple, Displayable, Reset, Sleep, Wake};
+use epd_waveshare_async::{DisplayPartial, DisplaySimple, Reset, Sleep, Wake};
 use rp_samples::*;
 use {defmt_rtt as _, panic_probe as _};
 
@@ -119,6 +119,9 @@ async fn main(_spawner: Spawner) {
     );
     Timer::after_secs(4).await;
 
+    // Set the current screen ("Hello, EPD!") as the diff base for partial updates.
+    epd.write_base_framebuffer(&mut spi, &buffer).await.unwrap();
+
     info!("Changing to partial refresh mode");
     expect!(
         epd.set_refresh_mode(&mut spi, RefreshMode::Partial).await,
@@ -126,41 +129,6 @@ async fn main(_spawner: Spawner) {
     );
 
     info!("Displaying black text on white");
-    // The partial update diffs the current framebuffer against the base framebuffer, and only
-    // drives pixels where they differ. The base must therefore mirror what's on screen, so we
-    // write the newly displayed image back to the base after each update.
-    buffer.clear(BinaryColor::On).unwrap();
-    let character_style = MonoTextStyle::new(&FONT_6X10, BinaryColor::Off);
-    let text = Text::with_text_style(
-        "Black text",
-        Point::new(10, 30),
-        character_style,
-        text_style,
-    );
-    text.draw(&mut buffer).unwrap();
-    epd.write_framebuffer(&mut spi, &buffer).await.unwrap();
-    epd.update_display(&mut spi).await.unwrap();
-    epd.write_base_framebuffer(&mut spi, &buffer).await.unwrap();
-    Timer::after_secs(4).await;
-
-    info!("Sleeping EPD");
-    let epd = expect!(epd.sleep(&mut spi).await, "Failed to put EPD to sleep");
-    Timer::after_secs(2).await;
-
-    info!("Waking EPD");
-    let mut epd = expect!(epd.wake(&mut spi).await, "Failed to wake EPD");
-    Timer::after_secs(1).await;
-
-    info!("Changing to fast refresh mode");
-    expect!(
-        epd.set_refresh_mode(&mut spi, RefreshMode::Fast).await,
-        "Failed to set refresh mode"
-    );
-
-    info!("Re-displaying black text");
-    // The reset on wake clears the controller's RAM, so the display must be re-rendered. A full/fast
-    // refresh also leaves the base framebuffer matching the on-screen image, ready for the partial
-    // updates below.
     buffer.clear(BinaryColor::On).unwrap();
     let character_style = MonoTextStyle::new(&FONT_6X10, BinaryColor::Off);
     let text = Text::with_text_style(
@@ -176,11 +144,17 @@ async fn main(_spawner: Spawner) {
     );
     Timer::after_secs(4).await;
 
-    info!("Changing to partial refresh mode");
-    expect!(
-        epd.set_refresh_mode(&mut spi, RefreshMode::Partial).await,
-        "Failed to set refresh mode"
-    );
+    info!("Sleeping EPD");
+    let epd = expect!(epd.sleep(&mut spi).await, "Failed to put EPD to sleep");
+    Timer::after_secs(2).await;
+
+    info!("Waking EPD");
+    let mut epd = expect!(epd.wake(&mut spi).await, "Failed to wake EPD");
+    Timer::after_secs(1).await;
+
+    // Waking resets the controller's internal RAM and bank pointer, so restore the on-screen image
+    // ("Black text") as the diff base for subsequent partial updates.
+    epd.write_base_framebuffer(&mut spi, &buffer).await.unwrap();
 
     info!("Displaying I'm awake!");
     buffer.clear(BinaryColor::On).unwrap();
@@ -191,12 +165,10 @@ async fn main(_spawner: Spawner) {
         text_style,
     );
     text.draw(&mut buffer).unwrap();
-    // The partial update diffs the current framebuffer against the base framebuffer, and only
-    // drives pixels where they differ. The base must therefore mirror what's on screen, so we
-    // write the newly displayed image back to the base after each update.
-    epd.write_framebuffer(&mut spi, &buffer).await.unwrap();
-    epd.update_display(&mut spi).await.unwrap();
-    epd.write_base_framebuffer(&mut spi, &buffer).await.unwrap();
+    expect!(
+        epd.display_framebuffer(&mut spi, &buffer).await,
+        "Failed to display awake text buffer"
+    );
     Timer::after_secs(4).await;
 
     info!("Displaying white text on black");
@@ -209,16 +181,14 @@ async fn main(_spawner: Spawner) {
         text_style,
     );
     text.draw(&mut buffer).unwrap();
-    // Set the Border color to black
+    // Set the border colour to black for this update; it automatically resets to Default afterwards.
     epd.set_border_waveform(&mut spi, epd4in2_v2::BorderWaveform::Black)
         .await
         .unwrap();
-    epd.write_framebuffer(&mut spi, &buffer).await.unwrap();
-    epd.update_display(&mut spi).await.unwrap();
-    epd.set_border_waveform(&mut spi, epd4in2_v2::BorderWaveform::Default)
-        .await
-        .unwrap();
-    epd.write_base_framebuffer(&mut spi, &buffer).await.unwrap();
+    expect!(
+        epd.display_framebuffer(&mut spi, &buffer).await,
+        "Failed to display white text buffer"
+    );
     Timer::after_secs(4).await;
 
     info!("Display 4-color grayscale");
