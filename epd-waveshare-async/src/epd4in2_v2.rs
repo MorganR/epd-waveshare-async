@@ -102,12 +102,12 @@ pub enum BorderWaveform {
     /// partial, `0x03` for Gray2).
     Default,
     /// Sets the border to black (`0x04` using `LUT0` in full/fast mode, or fixed `VSH1` level
-    /// `0x50` in partial/Gray2 mode). In [RefreshMode::Partial], this is automatically reset to
-    /// [BorderWaveform::Default] after the next display update.
+    /// `0x50` in partial/Gray2 mode). In [RefreshMode::Partial] and [RefreshMode::Gray2], this is
+    /// automatically reset to [BorderWaveform::Default] after the next display update.
     Black,
     /// Sets the border to white (`0x05` using `LUT1` in full/fast mode, or fixed `VSL` level
-    /// `0x60` in partial/Gray2 mode). In [RefreshMode::Partial], this is automatically reset to
-    /// [BorderWaveform::Default] after the next display update.
+    /// `0x60` in partial/Gray2 mode). In [RefreshMode::Partial] and [RefreshMode::Gray2], this is
+    /// automatically reset to [BorderWaveform::Default] after the next display update.
     White,
 }
 
@@ -124,9 +124,9 @@ impl BorderWaveform {
     }
 }
 
-/// The height of the display.
+/// The height of the display (landscape orientation).
 pub const DISPLAY_HEIGHT: u32 = 300;
-/// The width of the display.
+/// The width of the display (landscape orientation).
 pub const DISPLAY_WIDTH: u32 = 400;
 /// It's recommended to avoid doing a full refresh more often than this (at least on a regular basis).
 pub const RECOMMENDED_MIN_FULL_REFRESH_INTERVAL: Duration = Duration::from_secs(180);
@@ -254,7 +254,9 @@ pub type Epd4In2BinaryBuffer = BinaryBuffer<BINARY_BUFFER_LENGTH>;
 pub const fn new_binary_buffer() -> Epd4In2BinaryBuffer {
     Epd4In2BinaryBuffer::new(Size::new(DISPLAY_WIDTH, DISPLAY_HEIGHT))
 }
+/// The 2-bit grayscale buffer type used by [Epd4In2V2].
 pub type Epd4In2Gray2Buffer = Gray2SplitBuffer<BINARY_BUFFER_LENGTH>;
+/// Constructs a new 2-bit grayscale buffer for use with the [Epd4In2V2] display.
 pub const fn new_gray2_buffer() -> Epd4In2Gray2Buffer {
     Epd4In2Gray2Buffer::new(Size::new(DISPLAY_WIDTH, DISPLAY_HEIGHT))
 }
@@ -264,7 +266,7 @@ pub const fn new_gray2_buffer() -> Epd4In2Gray2Buffer {
 /// * [datasheet](https://files.waveshare.com/upload/9/97/4.2-inch-e-Paper-V2-user-manual.pdf)
 /// * [sample code](https://github.com/waveshareteam/e-Paper/blob/master/RaspberryPi_JetsonNano/python/lib/waveshare_epd/epd4in2_V2.py)
 ///
-/// This display supports either
+/// The display has a landscape orientation. This display supports either
 /// [embedded_graphics::pixelcolor::BinaryColor] or [embedded_graphics::pixelcolor::Gray2],
 /// depending on the display mode.
 ///
@@ -437,7 +439,7 @@ where
                 self.send(spi, Command::SetBorderWaveform, border).await?;
                 // Select the fast waveform via temperature, then load it.
                 // Value 0x5A also works, however produces worse contrast
-                // Lines 213-218 (https://github.com/waveshareteam/e-Paper/blob/master/RaspberryPi_JetsonNano/python/lib/waveshare_epd/epd4in2_V2.py)
+                // See `init_fast` in https://github.com/waveshareteam/e-Paper/blob/master/RaspberryPi_JetsonNano/python/lib/waveshare_epd/epd4in2_V2.py
                 self.send(spi, Command::TemperatureSensorControl, &[0x6E]) // 0x6E = 1.5s variant
                     .await?;
                 self.send(spi, Command::DisplayUpdateControl2, &[0x91])
@@ -478,10 +480,10 @@ where
 
     /// Changes the border waveform override and applies it to the display. The new border is used
     /// for the next display update, and on any subsequent mode changes. When in
-    /// [RefreshMode::Partial], the border waveform is automatically reset to
-    /// [BorderWaveform::Default] (`0x80` = VCOM) after the next display update to preserve the
-    /// border colour without holding a fixed DC level. Set to [BorderWaveform::Default] manually to
-    /// revert to the refresh mode's reference value in other modes.
+    /// [RefreshMode::Partial] or [RefreshMode::Gray2], the border waveform is automatically reset to
+    /// [BorderWaveform::Default] after the next display update to avoid holding a fixed DC level
+    /// across subsequent refreshes. Set to [BorderWaveform::Default] manually to revert to the
+    /// refresh mode's reference value in [RefreshMode::Full] or [RefreshMode::Fast].
     pub async fn set_border_waveform(
         &mut self,
         spi: &mut HW::Spi,
@@ -670,7 +672,9 @@ where
             .await?;
 
         self.send(spi, Command::MasterActivation, &[]).await?;
-        if mode == RefreshMode::Partial && self.state.border_waveform != BorderWaveform::Default {
+        if matches!(mode, RefreshMode::Partial | RefreshMode::Gray2)
+            && self.state.border_waveform != BorderWaveform::Default
+        {
             self.set_border_waveform(spi, BorderWaveform::Default)
                 .await?;
         }
