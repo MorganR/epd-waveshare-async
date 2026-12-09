@@ -266,7 +266,7 @@ where
 
 impl<HW> Epd2In9<HW, StateUninitialized>
 where
-    HW: DcHw + BusyHw + DelayHw + ErrorHw + SpiHw,
+    HW: DcHw + BusyHw + ErrorHw + SpiHw,
     HW::Error: From<<HW::Dc as embedded_hal::digital::ErrorType>::Error>
         + From<<HW::Busy as embedded_hal::digital::ErrorType>::Error>
         + From<<HW::Spi as embedded_hal_async::spi::ErrorType>::Error>,
@@ -351,7 +351,7 @@ where
 
 impl<HW> Epd2In9<HW, StateReady>
 where
-    HW: DcHw + BusyHw + DelayHw + ErrorHw + SpiHw,
+    HW: DcHw + BusyHw + ErrorHw + SpiHw,
     HW::Error: From<<HW::Dc as embedded_hal::digital::ErrorType>::Error>
         + From<<HW::Busy as embedded_hal::digital::ErrorType>::Error>
         + From<<HW::Spi as embedded_hal_async::spi::ErrorType>::Error>,
@@ -373,6 +373,8 @@ where
 
     /// Sets the window to which the next image data will be written.
     ///
+    /// Does nothing if `shape` has a width or height of zero.
+    ///
     /// The x-axis only supports multiples of 8; values outside this result in a debug-mode panic,
     /// or potentially misaligned content when debug assertions are disabled.
     pub async fn set_window(
@@ -380,10 +382,13 @@ where
         spi: &mut HW::Spi,
         shape: Rectangle,
     ) -> Result<(), HW::Error> {
+        let Some(bottom_right) = shape.bottom_right() else {
+            return Ok(());
+        };
         // Use a debug assert as this is a soft failure in production; it will just lead to
         // slightly misaligned display content.
         let x_start = shape.top_left.x;
-        let x_end = x_start + shape.size.width as i32 - 1;
+        let x_end = bottom_right.x;
         debug_assert!(
             x_start % 8 == 0 && x_end % 8 == 7,
             "window's top_left.x and width must be 8-bit aligned"
@@ -394,8 +399,7 @@ where
             .await?;
 
         let (y_start_low, y_start_high) = split_low_and_high(shape.top_left.y as u16);
-        let (y_end_low, y_end_high) =
-            split_low_and_high((shape.top_left.y + shape.size.height as i32 - 1) as u16);
+        let (y_end_low, y_end_high) = split_low_and_high(bottom_right.y as u16);
         self.send(
             spi,
             Command::SetRamYStartEnd,
@@ -455,7 +459,7 @@ where
 
 impl<HW> Displayable<HW::Spi, HW::Error> for Epd2In9<HW, StateReady>
 where
-    HW: DcHw + BusyHw + DelayHw + ErrorHw + SpiHw,
+    HW: DcHw + BusyHw + ErrorHw + SpiHw,
     HW::Error: From<<HW::Dc as embedded_hal::digital::ErrorType>::Error>
         + From<<HW::Busy as embedded_hal::digital::ErrorType>::Error>
         + From<<HW::Spi as embedded_hal_async::spi::ErrorType>::Error>,
@@ -483,7 +487,7 @@ where
 
 impl<HW> DisplaySimple<1, 1, HW::Spi, HW::Error> for Epd2In9<HW, StateReady>
 where
-    HW: DcHw + BusyHw + DelayHw + ErrorHw + SpiHw,
+    HW: DcHw + BusyHw + ErrorHw + SpiHw,
     HW::Error: From<<HW::Dc as embedded_hal::digital::ErrorType>::Error>
         + From<<HW::Busy as embedded_hal::digital::ErrorType>::Error>
         + From<<HW::Spi as embedded_hal_async::spi::ErrorType>::Error>,
@@ -511,7 +515,7 @@ where
 
 impl<HW> DisplayPartial<1, 1, HW::Spi, HW::Error> for Epd2In9<HW, StateReady>
 where
-    HW: DcHw + BusyHw + DelayHw + ErrorHw + SpiHw,
+    HW: DcHw + BusyHw + ErrorHw + SpiHw,
     HW::Error: From<<HW::Dc as embedded_hal::digital::ErrorType>::Error>
         + From<<HW::Busy as embedded_hal::digital::ErrorType>::Error>
         + From<<HW::Spi as embedded_hal_async::spi::ErrorType>::Error>,
@@ -589,11 +593,8 @@ where {
 
 impl<HW> Wake<HW::Spi, HW::Error> for Epd2In9<HW, StateAsleep<StateUninitialized>>
 where
-    HW: DcHw + ResetHw + BusyHw + DelayHw + ErrorHw + SpiHw,
-    HW::Error: From<<HW::Dc as embedded_hal::digital::ErrorType>::Error>
-        + From<<HW::Reset as embedded_hal::digital::ErrorType>::Error>
-        + From<<HW::Busy as embedded_hal::digital::ErrorType>::Error>
-        + From<<HW::Spi as embedded_hal_async::spi::ErrorType>::Error>,
+    HW: ResetHw + DelayHw + ErrorHw + SpiHw,
+    HW::Error: From<<HW::Reset as embedded_hal::digital::ErrorType>::Error>,
 {
     type DisplayOut = Epd2In9<HW, StateUninitialized>;
 

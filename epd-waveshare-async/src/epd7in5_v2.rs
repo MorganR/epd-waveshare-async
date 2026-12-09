@@ -385,6 +385,8 @@ where
     }
 
     /// Sets the window to which the next image data will be written.
+    ///
+    /// Does nothing if `shape` has a width or height of zero.
     pub async fn set_window(
         &mut self,
         spi: &mut HW::Spi,
@@ -394,7 +396,9 @@ where
             x: x_start,
             y: y_start,
         } = shape.top_left;
-        let Point { x: x_end, y: y_end } = shape.bottom_right().unwrap();
+        let Some(Point { x: x_end, y: y_end }) = shape.bottom_right() else {
+            return Ok(());
+        };
 
         self.send(spi, Command::PartialIn, &[]).await?;
 
