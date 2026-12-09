@@ -331,7 +331,7 @@ where
 
 impl<HW> Displayable<HW::Spi, HW::Error> for Epd7In3E<HW, StateReady>
 where
-    HW: BusyHw + DcHw + SpiHw + ErrorHw + DelayHw,
+    HW: BusyHw + DcHw + SpiHw + ErrorHw,
     HW::Error: From<<HW::Busy as embedded_hal::digital::ErrorType>::Error>
         + From<<HW::Dc as embedded_hal::digital::ErrorType>::Error>
         + From<<HW::Spi as embedded_hal_async::spi::ErrorType>::Error>,
@@ -352,7 +352,7 @@ where
 
 impl<HW> Clear<HW::Spi, HW::Error> for Epd7In3E<HW, StateReady>
 where
-    HW: BusyHw + DcHw + SpiHw + ErrorHw + DelayHw,
+    HW: BusyHw + DcHw + SpiHw + ErrorHw,
     HW::Error: From<<HW::Busy as embedded_hal::digital::ErrorType>::Error>
         + From<<HW::Dc as embedded_hal::digital::ErrorType>::Error>
         + From<<HW::Spi as embedded_hal_async::spi::ErrorType>::Error>,
@@ -380,7 +380,7 @@ where
 
 impl<HW> DisplaySimple<4, 1, HW::Spi, HW::Error> for Epd7In3E<HW, StateReady>
 where
-    HW: BusyHw + DcHw + SpiHw + ErrorHw + DelayHw,
+    HW: BusyHw + DcHw + SpiHw + ErrorHw,
     HW::Error: From<<HW::Busy as embedded_hal::digital::ErrorType>::Error>
         + From<<HW::Dc as embedded_hal::digital::ErrorType>::Error>
         + From<<HW::Spi as embedded_hal_async::spi::ErrorType>::Error>,

@@ -508,6 +508,8 @@ where
 
     /// Sets the window to which the next image data will be written.
     ///
+    /// Does nothing if `shape` has a width or height of zero.
+    ///
     /// The x-axis only supports multiples of 8; values outside this result in a debug-mode panic,
     /// or potentially misaligned content when debug assertions are disabled.
     pub async fn set_window(
@@ -515,8 +517,11 @@ where
         spi: &mut HW::Spi,
         shape: Rectangle,
     ) -> Result<(), HW::Error> {
+        let Some(bottom_right) = shape.bottom_right() else {
+            return Ok(());
+        };
         let x_start = shape.top_left.x;
-        let x_end = shape.top_left.x + shape.size.width as i32 - 1;
+        let x_end = bottom_right.x;
         // Use a debug assert as this is a soft failure in production; it will just lead to
         // slightly misaligned display content.
         debug_assert!(
@@ -529,8 +534,7 @@ where
             .await?;
 
         let (y_start_low, y_start_high) = split_low_and_high(shape.top_left.y as u16);
-        let (y_end_low, y_end_high) =
-            split_low_and_high((shape.top_left.y + shape.size.height as i32 - 1) as u16);
+        let (y_end_low, y_end_high) = split_low_and_high(bottom_right.y as u16);
         self.send(
             spi,
             Command::SetRamYStartEnd,
@@ -616,11 +620,8 @@ where
 
 impl<HW> Wake<HW::Spi, HW::Error> for Epd4In2V2<HW, StateAsleep<StateUninitialized>>
 where
-    HW: BusyHw + DcHw + ResetHw + DelayHw + SpiHw + ErrorHw,
-    HW::Error: From<<HW::Busy as embedded_hal::digital::ErrorType>::Error>
-        + From<<HW::Dc as embedded_hal::digital::ErrorType>::Error>
-        + From<<HW::Reset as embedded_hal::digital::ErrorType>::Error>
-        + From<<HW::Spi as embedded_hal_async::spi::ErrorType>::Error>,
+    HW: ResetHw + DelayHw + SpiHw + ErrorHw,
+    HW::Error: From<<HW::Reset as embedded_hal::digital::ErrorType>::Error>,
 {
     type DisplayOut = Epd4In2V2<HW, StateUninitialized>;
     async fn wake(self, _spi: &mut HW::Spi) -> Result<Self::DisplayOut, HW::Error> {
