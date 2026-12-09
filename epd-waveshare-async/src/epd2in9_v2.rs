@@ -14,7 +14,7 @@ use crate::{
         binary_buffer_length, split_low_and_high, BinaryBuffer, BufferView, Gray2SplitBuffer,
     },
     hw::{BusyHw, CommandDataSend, DcHw, DelayHw, ErrorHw, ResetHw, SpiHw},
-    log::{debug, debug_assert},
+    log::{debug, debug_assert, debug_assert_eq},
     DisplayPartial, DisplaySimple, Displayable, Reset, Sleep, Wake,
 };
 
@@ -443,7 +443,7 @@ where
         spi: &mut HW::Spi,
         mode: RefreshMode,
     ) -> Result<Epd2In9V2<HW, StateReady>, HW::Error> {
-        debug!("Initializing display to {}", mode);
+        debug!("Initializing display to {:?}", mode);
 
         let mut epd = Epd2In9V2 {
             hw: self.hw,

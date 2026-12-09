@@ -13,7 +13,7 @@ use embedded_hal_async::delay::DelayNs;
 use crate::{
     buffer::{binary_buffer_length, split_low_and_high, BinaryBuffer, BufferView},
     hw::{BusyHw, DcHw, DelayHw, ErrorHw, ResetHw, SpiHw},
-    log::{debug, debug_assert},
+    log::{debug, debug_assert, debug_assert_eq},
     DisplayPartial, DisplaySimple, Displayable, Reset, Sleep, Wake,
 };
 
@@ -277,7 +277,7 @@ where
         spi: &mut HW::Spi,
         mode: RefreshMode,
     ) -> Result<Epd2In9<HW, StateReady>, HW::Error> {
-        debug!("Initializing display to {}", mode);
+        debug!("Initializing display to {:?}", mode);
 
         // Reset all configurations to default.
         self.send(spi, Command::SwReset, &[]).await?;

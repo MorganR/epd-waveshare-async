@@ -181,7 +181,7 @@ where
         spi: &mut HW::Spi,
         mode: RefreshMode,
     ) -> Result<Epd7In3E<HW, StateReady>, HW::Error> {
-        debug!("Initializing display to {}", mode);
+        debug!("Initializing display to {:?}", mode);
         self.hw.wait_if_busy().await?;
         self.hw.delay().delay_ms(30).await;
 

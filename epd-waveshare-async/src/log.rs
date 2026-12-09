@@ -31,4 +31,17 @@ macro_rules! debug_assert {
     };
 }
 
-pub(crate) use {debug, debug_assert, trace};
+macro_rules! debug_assert_eq {
+    ($($arg:tt)*) => {
+        #[cfg(feature = "defmt")]
+        {
+            defmt::debug_assert_eq!($($arg)*)
+        }
+        #[cfg(not(feature = "defmt"))]
+        {
+            core::debug_assert_eq!($($arg)*)
+        }
+    };
+}
+
+pub(crate) use {debug, debug_assert, debug_assert_eq, trace};
