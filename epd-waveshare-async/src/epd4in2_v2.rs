@@ -15,7 +15,7 @@ use crate::{
         BinaryBuffer, BufferView, Gray2SplitBuffer, binary_buffer_length, split_low_and_high,
     },
     hw::{BusyHw, CommandDataSend, DcHw, DelayHw, ErrorHw, ResetHw, SpiHw},
-    log::{debug, debug_assert},
+    log::{debug, debug_assert, debug_assert_eq},
 };
 
 const LUT_GRAY2: [u8; 233] = [
@@ -360,7 +360,7 @@ where
         mode: RefreshMode,
         border_waveform: BorderWaveform,
     ) -> Result<Epd4In2V2<HW, StateReady>, HW::Error> {
-        debug!("Initializing display to {}", mode);
+        debug!("Initializing display to {:?}", mode);
 
         let mut epd = Epd4In2V2 {
             hw: self.hw,

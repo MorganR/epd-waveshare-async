@@ -230,7 +230,7 @@ where
         spi: &mut HW::Spi,
         mode: RefreshMode,
     ) -> Result<Epd7In5V2<HW, StateReady>, HW::Error> {
-        debug!("Initializing display to {}", mode);
+        debug!("Initializing display to {:?}", mode);
 
         let mut epd = Epd7In5V2 {
             hw: self.hw,
