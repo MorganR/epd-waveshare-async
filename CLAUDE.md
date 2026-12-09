@@ -10,7 +10,7 @@ This is a Rust library providing async drivers for Waveshare's e-paper displays,
 
 - Root workspace with two main components:
   - `epd-waveshare-async/` - Main library crate
-  - `samples/` - Sample applications for different microcontrollers (currently RP2040)
+  - `samples/` - Sample applications for different microcontrollers (`rp/` for RP2040, `rp2350/` for RP2350, `esp32s3/` for ESP32-S3)
 
 ## Core Architecture
 
@@ -18,7 +18,7 @@ The library uses a composable trait-based architecture split into hardware abstr
 
 ### Hardware Abstraction
 
-- `EpdHw`: Hardware abstraction for SPI communication, GPIO pins (Data/Command, Reset, Busy), and delay timers. Users must implement this trait for their hardware.
+- `hw` module traits (`BusyHw`, `DcHw`, `DelayHw`, `ErrorHw`, `ResetHw`, `SpiHw`): Hardware abstraction for SPI communication, GPIO pins (Data/Command, Reset, Busy), and delay timers. Users implement the traits required by their display for their hardware.
 
 ### Functionality Traits
 
@@ -27,11 +27,12 @@ The functionality is split into composable traits for granular support and compi
 - `Reset`: Basic hardware reset support
 - `Sleep`: Displays that can be put to sleep for power saving
 - `Wake`: Displays that can be woken from sleep state
+- `Clear`: Displays that can be cleared with their base color
 - `Displayable`: Base trait for displays that can be updated separately from framebuffer data
 - `DisplaySimple`: Basic support for writing and displaying a single framebuffer with configurable bit depth and frame count
 - `DisplayPartial`: Support for partial refresh using diff framebuffers against a base framebuffer
 
-The crate provides buffer utilities in the `buffer` module and display-specific modules like `epd2in9` and `epd2in9_v2`.
+The crate provides buffer utilities in the `buffer` module and display-specific modules: `epd2in9`, `epd2in9_v2`, `epd4in2_v2`, `epd7in3e`, and `epd7in5_v2`.
 
 ## Common Development Commands
 
@@ -50,8 +51,8 @@ cargo test
 # Build for release
 cargo build --release
 
-# Check without building
-cargo check && cargo check --package rp-samples --bins --target thumbv6m-none-eabi
+# Check without building (including optional logging features)
+cargo check && cargo check --features defmt && cargo check --features log && cargo check --package rp-samples --bins --target thumbv6m-none-eabi
 ```
 
 ### Code Quality
@@ -115,7 +116,10 @@ Tests are run with standard `cargo test`. The samples act as integration tests a
 
 Currently supports:
 
-- 2.9" EPD v1 (`epd2in9` module)
-- 2.9" EPD v2 (`epd2in9_v2` module)
+- 2.9" EPD v1 (`epd2in9` module, RP2040 sample in `samples/rp/src/bin/epd2in9.rs`)
+- 2.9" EPD v2 (`epd2in9_v2` module, RP2040 sample in `samples/rp/src/bin/epd2in9_v2.rs`)
+- 4.2" EPD v2 (`epd4in2_v2` module, RP2040 sample in `samples/rp/src/bin/epd4in2_v2.rs`)
+- 7.3" Spectra 6 EPD (`epd7in3e` module, ESP32-S3 sample in `samples/esp32s3/src/bin/epd7in3e.rs`)
+- 7.5" EPD v2 (`epd7in5_v2` module, RP2350 sample in `samples/rp2350/src/bin/epd7in5_v2.rs`)
 
 Each display driver should have corresponding sample code in the `samples/` directory.

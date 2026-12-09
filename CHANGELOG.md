@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add 4.2" V2 driver (`epd4in2_v2`) (thanks to @RPochyly)
+- Add 7.3" Spectra 6 driver (`epd7in3e`), `HexBuffer`, and in-place `init()` buffer initialisation (thanks to @SakiiCode)
+- Fixed `BinaryBuffer::fill_solid` when not aligned to byte boundaries (thanks to @RPochyly)
 - **Breaking:** displays now start in a new `StateUnknown`, which only supports `reset()`. Call `reset()` before `init()`. This avoids a double reset, e.g. on display wake.
 - **Breaking:** `reset()` now always returns the display in `StateUninitialized`, from any state, as a hardware reset clears the display's configuration. In practice, I've found this isn't _always_ necessary, but the behaviour is unreliable. Always re-initialising better follows Waveshare's specs and sample code.
 - **Breaking:** `init()` is only available in `StateUninitialized`, and no longer performs its own hardware reset.
